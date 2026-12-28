@@ -4,7 +4,7 @@
    Todo se guarda en el propio móvil (IndexedDB) y funciona sin conexión.
    El código no contiene datos personales: se cargan desde un fichero (Ajustes → Cargar copia). */
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 
 /* ---------- Utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -941,7 +941,7 @@ function renderPresu() {
     html += '<div id="pMovs">';
     list.forEach((x) => {
       if (x.d !== last) { html += `<div class="day">${new Date(x.d + 'T12:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })}</div>`; last = x.d; }
-      html += `<button class="row" data-id="${x.id}" style="margin-bottom:6px"><div class="main"><div class="name">${esc(x.n || pcatName(x.c))}</div><div class="sub">${x.n ? esc(pcatName(x.c)) : '&nbsp;'}</div></div><div class="side"><div class="big">${eur(x.a)}</div></div></button>`;
+      html += `<button class="row" data-id="${x.id}" style="margin-bottom:6px"><div class="main"><div class="name">${esc(x.n || pcatName(x.c))}${x.id.startsWith(VOZ_ID) ? ' <span title="Apuntado por voz" aria-label="Apuntado por voz">🎙</span>' : ''}</div><div class="sub">${x.n ? esc(pcatName(x.c)) : '&nbsp;'}</div></div><div class="side"><div class="big">${eur(x.a)}</div></div></button>`;
     });
     html += '</div>';
   } else {
@@ -1151,7 +1151,38 @@ function syncPayload() {
     { nombre: 'Cobros', cabecera: ['Fecha', 'Quién', 'Concepto', 'Importe (€)', 'Cobrado (€)', 'Pendiente (€)', 'Estado', 'Nota'], filas: cobAuto.concat(items(state.cobros)), formatos: ['dd/mm/yyyy', null, null, EUR, EUR, EUR, null, null], fechas: [0] },
     { nombre: 'Gastos', cabecera: ['Fecha', 'Concepto', 'Categoría', 'Importe (€)'], filas: gastos, formatos: ['dd/mm/yyyy', null, null, EUR], fechas: [0] },
   ];
-  return { tablas, estado: JSON.stringify(state), version: APP_VERSION };
+  return { tablas, estado: JSON.stringify(state), voz: P().voz || [], version: APP_VERSION };
+}
+/* ---------- Gastos dictados a una IA (desde la 1.6.0) ----------
+   La IA no toca la copia: deja los gastos en una bandeja de la hoja («_voz») y la app los recoge al abrirse.
+   presu.voz guarda las marcas (id|sello) de lo ya recogido; van con la copia, y al recibirla el script los saca de la bandeja.
+   Un gasto corregido por voz llega con el mismo id y otro sello, y sustituye al anterior. */
+const VOZ_ID = 'ga-ia-';
+const marcaVoz = (g) => g.id + '|' + g.sello;
+const vozValido = (g) => !!g && typeof g.id === 'string' && g.id.startsWith(VOZ_ID) && /^\d{4}-\d{2}-\d{2}$/.test(g.d) && typeof g.c === 'string' && Number.isFinite(g.a) && g.a > 0;
+function anadirVoz(presu, gastos) {
+  const vistos = new Set(presu.voz || []), nuevos = gastos.filter((g) => vozValido(g) && !vistos.has(marcaVoz(g)));
+  nuevos.forEach((g) => {
+    for (const k in presu.months) presu.months[k] = presu.months[k].filter((z) => z.id !== g.id);
+    const k = monthOf(g.d);
+    presu.months[k] = (presu.months[k] || []).concat([{ id: g.id, d: g.d, c: g.c, a: r2(g.a), n: String(g.n || '') }]);
+  });
+  // Solo hace falta recordar lo que sigue en la bandeja
+  if (nuevos.length) presu.voz = gastos.filter(vozValido).map(marcaVoz);
+  return nuevos;
+}
+let vozLeyendo = false;
+async function recogerVoz() {
+  if (!syncOn() || !navigator.onLine || vozLeyendo) return;
+  vozLeyendo = true;
+  try {
+    const r = await callScript('voz');
+    if (!r.ok || !Array.isArray(r.gastos)) return; // script anterior a la 1.6.0: todo sigue como antes
+    if (!anadirVoz(structuredClone(P()), r.gastos).length) return;
+    let n = [];
+    if (commit((s) => { n = anadirVoz(s.presu, r.gastos); })) toast(n.length === 1 ? `🎙 Gasto por voz: ${n[0].n || pcatName(n[0].c)}, ${eur(n[0].a)}` : `🎙 ${n.length} gastos por voz recogidos`);
+  } catch (_) { /* sin conexión o Google no responde: siguen en la bandeja hasta la próxima */
+  } finally { vozLeyendo = false; }
 }
 async function runSync() {
   if (!syncOn() || syncRunning) return;
@@ -1219,7 +1250,7 @@ async function activateSync(url, clave, box) {
   if (!clave) return toast('Escribe la clave', true);
   const prev = { ...sync };
   sync.url = url; sync.clave = clave;
-  const finish = () => { sync.enabled = true; sync.dirty = true; sync.lastError = ''; syncRev++; saveSync(); renderSyncStatus(); drawSync(box); runSync(); toast('Conectado con Google Sheets'); };
+  const finish = () => { sync.enabled = true; sync.dirty = true; sync.lastError = ''; syncRev++; saveSync(); renderSyncStatus(); drawSync(box); runSync(); recogerVoz(); toast('Conectado con Google Sheets'); };
   try {
     const ping = await callScript('ping');
     if (!ping.ok) throw new Error(ping.error === 'clave' ? 'La clave no coincide con la del script' : (ping.error || 'El receptor no responde'));
@@ -1370,13 +1401,14 @@ async function init() {
   };
   await loadSync();
   $('#syncStatus').onclick = openSettings;
-  window.addEventListener('online', () => { if (sync.dirty) runSync(); else renderSyncStatus(); });
+  window.addEventListener('online', () => { if (sync.dirty) runSync(); else renderSyncStatus(); recogerVoz(); });
   window.addEventListener('offline', renderSyncStatus);
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible' || !state) return;
     if (sync.dirty) runSync();
     await leerFuentes(); autoCierre();
     if (!sheetOpen) renderAll();
+    recogerVoz();
   });
   setInterval(renderSyncStatus, 60000);
   try {
@@ -1392,6 +1424,7 @@ async function init() {
   autoCierre();
   renderAll();
   if (syncOn() && sync.dirty) setTimeout(runSync, 1500);
+  recogerVoz();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
