@@ -4,7 +4,7 @@
    Todo se guarda en el propio móvil (IndexedDB) y funciona sin conexión.
    El código no contiene datos personales: se cargan desde un fichero (Ajustes → Cargar copia). */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 
 /* ---------- Utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -955,7 +955,8 @@ function renderPresu() {
         <select class="tp" data-k="type" data-id="${esc(c.id)}" aria-label="Tipo">${PTIPOS.map((t) => `<option ${t === c.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}</div>
       <div class="actions" style="margin-top:10px"><button class="btn" id="pAdd">+ Añadir categoría</button></div>
       <label class="fld" style="margin-top:14px"><span>El acumulado empieza en</span><input type="month" id="pStart" value="${esc(cfg.start)}" class="inp"></label>
-      <p class="hint" style="margin-top:0">El presupuesto va por libre: los gastos no cambian el saldo de las cuentas.</p>`;
+      <p class="hint" style="margin-top:0">El presupuesto va por libre: los gastos no cambian el saldo de las cuentas.</p>
+      <div class="sep"></div><div class="actions"><button class="btn" id="pLimpiar">Limpiar gastos anteriores…</button></div>`;
   }
   $('#view').innerHTML = html;
   bindSeg($('#view'), 'pSeg', (v) => { ui.pseg = v; if (v !== 'movs') ui.pfiltro = null; renderAll(); });
@@ -986,7 +987,37 @@ function bindPresuCfg() {
     if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = '✓?'; toast('Pulsa otra vez para borrar'); setTimeout(() => { delete b.dataset.armed; b.textContent = '✕'; }, 3000); return; }
     commit((s) => { s.presu.cfg.cats = s.presu.cfg.cats.filter((c) => c.id !== id); });
   };
+  $('#pLimpiar', v).onclick = openLimpiar;
   $('#pAdd', v).onclick = () => commit((s) => { s.presu.cfg.cats.push({ id: 'c' + uid().slice(0, 8), name: 'Nueva categoría', type: 'Variable', amt: 0 }); });
+}
+/* Empezar de nuevo desde un mes (1.6.1): borra los gastos de los meses anteriores y pone ahí el inicio del acumulado.
+   Categorías, importes y todo lo demás no se tocan. Antes recoge lo dictado, para que no vuelva a entrar después,
+   y no deja borrar sin haber guardado la copia. */
+async function openLimpiar() {
+  const hoy = todayISO(), mes = Number(hoy.slice(8)) > 15 ? addM(monthOf(hoy), 1) : monthOf(hoy);
+  await recogerVoz();
+  const body = openSheet('Limpiar gastos anteriores', `
+    <label class="fld"><span>Empezar de nuevo en</span><input type="month" id="lMes" value="${mes}" class="inp"></label>
+    <div class="box" id="lInfo" style="display:block"></div>
+    <p class="small">Se borran solo los gastos del presupuesto anteriores a ese mes, y el acumulado empieza en él. Las categorías, sus importes, las cuentas y los cierres se quedan igual.</p>
+    <div class="actions"><button class="btn primary" id="lCopia">1. Guardar copia</button></div>
+    <div class="actions" style="margin-top:10px"><button class="btn danger" id="lBorrar" disabled>2. Borrar</button></div>`);
+  const elegido = () => $('#lMes', body).value;
+  const viejos = (presu) => (/^\d{4}-\d{2}$/.test(elegido()) ? Object.keys(presu.months).filter((k) => k < elegido()).flatMap((k) => presu.months[k]) : []);
+  let copia = false;
+  const pintar = () => {
+    const xs = viejos(P());
+    $('#lInfo', body).innerHTML = xs.length ? `Se borrarán <b>${xs.length} ${xs.length === 1 ? 'gasto' : 'gastos'}</b> (${eur(sum(xs, (x) => x.a))}), del ${fmtDate(xs.map((x) => x.d).sort()[0])} al ${fmtDate(xs.map((x) => x.d).sort().pop())}.` : 'No hay gastos anteriores a ese mes.';
+    $('#lBorrar', body).disabled = !copia || !xs.length;
+  };
+  $('#lMes', body).onchange = pintar;
+  $('#lCopia', body).onclick = async () => { if (await shareOrDownloadBackup()) { copia = true; $('#lCopia', body).textContent = '✓ Copia guardada'; pintar(); } };
+  armDelete($('#lBorrar', body), () => {
+    const desde = elegido(), n = viejos(P()).length;
+    if (!copia || !n) return;
+    if (commit((s) => { for (const k in s.presu.months) if (k < desde) delete s.presu.months[k]; s.presu.cfg.start = desde; })) { closeSheet(); toast(`${n} ${n === 1 ? 'gasto borrado' : 'gastos borrados'}. El presupuesto empieza en ${monthLabel(desde).toLowerCase()}`); }
+  }, '2. Borrar');
+  pintar();
 }
 function openGasto(id) {
   let g = null;
@@ -1281,15 +1312,15 @@ function download(name, text, type) {
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-async function shareOrDownloadBackup() {
+async function shareOrDownloadBackup() { // true si la copia ha salido; false si se cancela al compartir
   const name = `finanzas-copia-${todayISO()}.json`;
   const text = JSON.stringify({ app: 'finanzas', version: APP_VERSION, exportedAt: new Date().toISOString(), state }, null, 1);
   const file = new File([text], name, { type: 'application/json' });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Copia Finanzas' });
     else download(name, text, 'application/json');
-  } catch (e) { if (e && e.name === 'AbortError') return; download(name, text, 'application/json'); }
-  state.settings.lastBackup = new Date().toISOString(); persist(); toast('Copia generada');
+  } catch (e) { if (e && e.name === 'AbortError') return false; download(name, text, 'application/json'); }
+  state.settings.lastBackup = new Date().toISOString(); persist(); toast('Copia generada'); return true;
 }
 async function restoreFromFile(input) {
   const file = input.files[0]; if (!file) return;

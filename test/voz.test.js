@@ -169,6 +169,32 @@ test('si se corta al enviar, no se pierde ni se duplica', async () => {
   } finally { await fin(); }
 });
 
+test('limpiar gastos anteriores: pide copia, borra solo esos gastos y lo dictado no vuelve', async () => {
+  const m = montar(); m.ia({ accion: 'apuntar', importe: 9, categoria: 'Luz', fecha: MES + '-01' });
+  const { p, fin } = await abrir((c) => m.texto({}, c));
+  try {
+    await p.evaluate((k) => commit((s) => { s.presu.months[k] = [{ id: 'gn', d: k + '-02', c: 'k2', a: 4, n: 'Del mes nuevo' }]; }), mesMas(1));
+    await p.click('.tab[data-tab="presu"]'); await p.click('#pSeg [data-v="ajustes"]'); await p.click('#pLimpiar');
+    await p.fill('#lMes', mesMas(1)); await p.dispatchEvent('#lMes', 'change');
+    assert.match(await p.innerText('#lInfo'), /3 gastos/); assert.equal(await p.isDisabled('#lBorrar'), true);
+    // Si se cancela al compartir, sigue sin dejar borrar
+    await p.evaluate(() => { navigator.canShare = () => true; navigator.share = async () => { throw new DOMException('x', 'AbortError'); }; });
+    await p.click('#lCopia'); assert.equal(await p.isDisabled('#lBorrar'), true);
+    await p.evaluate(() => { navigator.canShare = () => false; });
+    const [f] = await Promise.all([p.waitForEvent('download'), p.click('#lCopia')]);
+    const copia = JSON.parse(fs.readFileSync(await f.path(), 'utf8')); assert.equal(Object.values(copia.state.presu.months).flat().length, 4);
+    await p.click('#lBorrar'); assert.equal((await gastosDe(p)).length, 4); // la primera pulsación solo pregunta
+    await p.click('#lBorrar'); await hasta(async () => (await gastosDe(p)).length === 1, 'el borrado');
+    await hasta(() => m.voz().length === 0 && Object.values(m.est().presu.months).flat().length === 1, 'la hoja limpia');
+    await volver(p); await new Promise((ok) => setTimeout(ok, 500));
+    const g = await guardado(p, 'finanzas', 'state'), d = datos();
+    assert.deepEqual(Object.values(g.presu.months).flat().map((x) => x.id), ['gn']);
+    assert.equal(g.presu.cfg.start, mesMas(1)); assert.deepEqual(g.presu.cfg.cats, d.presu.cfg.cats); assert.equal(g.presu.cfg.nomina, d.presu.cfg.nomina);
+    for (const k of ['cuentas', 'bienes', 'prestamos', 'deudas', 'cobros', 'cierres', 'notas']) assert.deepEqual(g[k], copia.state[k], k);
+    assert.equal(m.ia({ accion: 'presupuesto' }).gastado, 0); assert.deepEqual(p.errores, []);
+  } finally { await fin(); }
+});
+
 test('con el script anterior la app sigue enviando como antes', async () => {
   const m = montar(); let viejas = 0;
   const { p, fin } = await abrir((c) => (/"accion":"voz"/.test(c) ? (viejas++, '{"ok":false,"error":"accion desconocida"}') : m.texto({}, c)));
