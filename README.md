@@ -43,4 +43,7 @@ Settings → Pages → rama `main`, carpeta `/ (root)`. Después abrir la direcc
 La hoja es un espejo de un solo sentido: la app reescribe las pestañas Resumen, Histórico, Cuentas, Bienes, Préstamos, Deudas, Cobros y Gastos en cada envío. La clave nunca se sube a GitHub: se guarda solo en el móvil y en el script de tu hoja.
 
 ## Actualizaciones
-Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que los móviles recojan la nueva versión.
+Al cambiar cualquier fichero, sube `VERSION` en `sw.js` y `APP_VERSION` en `app.js` para que los móviles recojan la nueva versión. Cada versión se guarda entera en su propia caché: hasta que no ha bajado completa, sigue abriéndose la anterior.
+
+## Pruebas (antes de cada subida)
+`node --test --test-reporter=spec test/*.test.js` (hacen falta Node 22 y Playwright con Chromium). Si algo falla, no se sube. Comprueban que abre con y sin conexión, que conserva los datos y que se actualiza entera. Los datos de `test/` son inventados y `test/comun.js` es el mismo fichero en todas las apps.
