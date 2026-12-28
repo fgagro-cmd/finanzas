@@ -354,3 +354,17 @@ textarea { width: 100%; min-height: 76px; padding: 10px 12px; border-radius: 12p
 .nfij li { border-left: 4px solid var(--warn); border-radius: 3px; }
 .nfij li button { width: 100%; min-height: 40px; background: none; border: 0; padding: 4px 4px 4px 10px; text-align: left; font-size: 15px; }
 .nfij li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* ---------- v1.5: color y símbolo de cada cuenta ---------- */
+.row.cta { justify-content: flex-start; padding-left: 10px; background: color-mix(in srgb, var(--cc) 13%, var(--card)); }
+.row.cta .side { margin-left: auto; }
+.ficha { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--cc); color: var(--ci); font-weight: 700; font-size: 18px; letter-spacing: .02em; }
+.ficha.emo { font-size: 24px; letter-spacing: 0; }
+@media (prefers-color-scheme: dark) { .row.cta { background: color-mix(in srgb, var(--cc) 24%, var(--card)); } }
+.colores, .simbolos { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.colores button { height: 46px; border: 0; border-radius: 12px; background: var(--cc); color: var(--ci); font-weight: 700; font-size: 20px; }
+.colores button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--ink); }
+.colores button[aria-pressed="true"]::before { content: '✓'; }
+.simbolos button { height: 46px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); font-size: 22px; padding: 0; }
+.simbolos button[data-v="letras"] { font-size: 16px; font-weight: 700; }
+.simbolos button[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 1.5px var(--brand); }

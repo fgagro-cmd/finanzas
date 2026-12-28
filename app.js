@@ -4,7 +4,7 @@
    Todo se guarda en el propio móvil (IndexedDB) y funciona sin conexión.
    El código no contiene datos personales: se cargan desde un fichero (Ajustes → Cargar copia). */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 /* ---------- Utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -99,6 +99,9 @@ function validState(s) {
 }
 /* Los datos de antes de la 1.4.0 no tienen notas: se añade la lista vacía y no se toca nada más. */
 const conNotas = (s) => (Array.isArray(s.notas) ? s : { ...s, notas: [] });
+/* Desde la 1.5.0 cada cuenta tiene su color. A las que no lo tienen se les pone uno distinto y se queda fijo. */
+const conColores = (s) => (s.cuentas.every((c) => COLORES[c.color]) ? s : { ...s, cuentas: repartirColores(s.cuentas) });
+const alDia = (s) => conColores(conNotas(s));
 const stateInfo = (s) => `${s.cuentas.length} cuentas, ${s.cierres.length} cierres de mes, ${s.deudas.length + s.cobros.length} deudas y cobros${(s.notas || []).length ? `, ${s.notas.length} ${s.notas.length === 1 ? 'nota' : 'notas'}` : ''}`;
 const isEmpty = () => !state.cuentas.length && !state.bienes.length && !state.cierres.length;
 
@@ -108,6 +111,40 @@ function commit(mutator) {
   state = c; persist(); renderAll();
   return true;
 }
+
+/* ---------- Distintivo de cada cuenta: color + símbolo ---------- */
+const COLORES = { // [nombre, color, color de las letras]
+  azul: ['Azul', '#1f66c1', '#fff'], naranja: ['Naranja', '#c45100', '#fff'], verde: ['Verde', '#2a7d43', '#fff'],
+  morado: ['Morado', '#7a49c9', '#fff'], amarillo: ['Amarillo', '#f5bd16', '#2b2100'], rosa: ['Rosa', '#c4317b', '#fff'],
+  turquesa: ['Turquesa', '#0a7a83', '#fff'], rojo: ['Rojo', '#c92a2a', '#fff'], celeste: ['Celeste', '#62bdf0', '#06263a'],
+  marron: ['Marrón', '#855527', '#fff'], lima: ['Lima', '#9ccc3c', '#1c2a00'], gris: ['Gris', '#5c6873', '#fff'],
+};
+const SIMBOLOS = ['🏦', '💳', '💶', '🐷', '💼', '🏠', '👪', '🚜', '🍋', '🛒', '🧾'];
+/* Color que recuerda a cada banco. Solo es el de partida: si ya está cogido, se pone otro. */
+const COLOR_BANCO = [[/cajamar/, 'turquesa'], [/caja ?rural|unicaja/, 'verde'], [/caixa|imagin/, 'celeste'], [/bbva/, 'azul'], [/santander|openbank|kutxa/, 'rojo'], [/sabadell|abanca/, 'azul'], [/\bing\b|bankinter/, 'naranja'], [/revolut|n26|wise/, 'gris']];
+const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const colorBanco = (c) => { const n = sinTildes(c.nombre).toLowerCase(), x = COLOR_BANCO.find(([re]) => re.test(n)); return x ? x[1] : null; };
+const colorLibre = (usados) => {
+  const veces = (k) => usados.filter((u) => u === k).length;
+  return Object.keys(COLORES).reduce((m, k) => (veces(k) < veces(m) ? k : m));
+};
+function repartirColores(cuentas) {
+  const cs = cuentas.map((c) => (COLORES[c.color] ? c : { ...c, color: null }));
+  const usados = () => cs.map((c) => c.color).filter(Boolean);
+  cs.forEach((c) => { const b = !c.color && colorBanco(c); if (b && !usados().includes(b)) c.color = b; });
+  cs.forEach((c) => { if (!c.color) c.color = colorLibre(usados()); });
+  return cs;
+}
+/* Letras: iniciales de las dos primeras palabras con sentido («Caja Rural» → CR) o las dos primeras letras. */
+function letras(nombre) {
+  const ps = String(nombre || '').split(/[^\p{L}\p{N}]+/u).filter((w) => w && !/^(de|del|la|el|los|las|y|cuenta|banco)$/i.test(w));
+  if (!ps.length) return String(nombre || '').trim().slice(0, 2).toUpperCase() || '?';
+  return (ps.length > 1 ? ps[0][0] + ps[1][0] : ps[0].slice(0, 2)).toUpperCase();
+}
+/* icono: sin poner = automático (💶 en efectivo, letras en bancos); 'letras' = siempre letras; o un símbolo. */
+const simbolo = (c) => (SIMBOLOS.includes(c.icono) ? c.icono : c.icono !== 'letras' && c.tipo === 'efectivo' ? '💶' : letras(c.nombre));
+const colorVars = (c) => { const k = COLORES[c.color] || COLORES.gris; return `--cc:${k[1]};--ci:${k[2]}`; };
+const ficha = (c) => { const t = simbolo(c); return `<span class="ficha${SIMBOLOS.includes(t) ? ' emo' : ''}" aria-hidden="true">${esc(t)}</span>`; };
 
 /* ---------- Cálculos (mismas fórmulas que Control_financiero.xlsx) ---------- */
 const GRUPOS = { personal: 'Personal', empresa: 'Empresa', ventas: 'Ventas' };
@@ -582,7 +619,7 @@ function renderCuentas() {
   $('#view').innerHTML = `
     <div class="summary"><span>Personal <b>${eur0(i.x.personal)}</b></span><span>Empresa <b>${eur0(i.x.empresa)}</b></span><span>Ventas <b>${eur0(i.x.ventas)}</b></span></div>
     <div class="sec"><h3>Bancos y efectivo</h3><span>${eur(i.bancos + i.efectivo)}</span></div>
-    ${cs.length ? `<ul class="list" id="ctas">${cs.map((c) => `<li><button class="row" data-id="${c.id}"><div class="main"><div class="name">${esc(c.nombre)}</div><div class="sub">${GRUPOS[c.grupo]} · ${TIPOS[c.tipo]}${c.fecha ? ' · ' + fmtDay(c.fecha) : ''}</div></div><div class="side"><div class="big ${c.saldo < 0 ? 'neg' : ''}">${eur(c.saldo)}</div></div></button></li>`).join('')}</ul>` : '<p class="empty">Añade tus cuentas con el botón +</p>'}
+    ${cs.length ? `<ul class="list" id="ctas">${cs.map((c) => `<li><button class="row cta" style="${colorVars(c)}" data-id="${c.id}">${ficha(c)}<div class="main"><div class="name">${esc(c.nombre)}</div><div class="sub">${GRUPOS[c.grupo]} · ${TIPOS[c.tipo]}${c.fecha ? ' · ' + fmtDay(c.fecha) : ''}</div></div><div class="side"><div class="big ${c.saldo < 0 ? 'neg' : ''}">${eur(c.saldo)}</div></div></button></li>`).join('')}</ul>` : '<p class="empty">Añade tus cuentas con el botón +</p>'}
     <div class="sec"><h3>Stock</h3><span>${eur(i.stock)}</span></div>
     <ul class="list" id="autoList">${auto('sv', 'Stock de ventas', i.x.stockV, 'ventas')}${auto('sf', 'Stock de tus fincas', i.x.stockF, 'stock')}</ul>
     <div class="sec"><h3>Bienes</h3><span>${eur(i.maquinaria + i.otros)}</span></div>
@@ -605,9 +642,9 @@ function openAnadirCuentas() {
 function openSaldo(id) {
   const c = state.cuentas.find((x) => x.id === id); if (!c) return;
   const body = openSheet(c.nombre, `
-    <p class="small" style="margin-top:0">${GRUPOS[c.grupo]} · ${TIPOS[c.tipo]}${c.fecha ? ' · último cambio ' + fmtDate(c.fecha) : ''}</p>
+    <div class="row cta" style="${colorVars(c)};margin-bottom:14px">${ficha(c)}<div class="main"><div class="name">${esc(c.nombre)}</div><div class="sub">${GRUPOS[c.grupo]} · ${TIPOS[c.tipo]}${c.fecha ? ' · último cambio ' + fmtDate(c.fecha) : ''}</div></div></div>
     ${field('sV', 'Saldo de hoy €', fmtIn(c.saldo))}
-    <div class="actions"><button class="btn primary" id="sSave">Guardar saldo</button><button class="btn" id="sEdit">Editar cuenta</button></div>`);
+    <div class="actions"><button class="btn primary" id="sSave">Guardar saldo</button><button class="btn" id="sEdit">Editar cuenta, color y símbolo</button></div>`);
   const i = $('#sV', body);
   const save = () => {
     const n = parseNum(i.value); if (!isFinite(n)) return toast('Escribe un saldo válido', true);
@@ -621,21 +658,37 @@ function openSaldo(id) {
 function openCuenta(id) {
   const isNew = !id;
   const c = isNew ? { nombre: '', grupo: 'personal', tipo: 'banco', saldo: 0 } : state.cuentas.find((x) => x.id === id);
-  let grupo = c.grupo, tipo = c.tipo;
+  let grupo = c.grupo, tipo = c.tipo, icono = c.icono;
+  let color = c.color || colorLibre(state.cuentas.map((x) => x.color));
+  const otras = (k) => state.cuentas.filter((x) => x.id !== id && x.color === k).map((x) => x.nombre);
   const body = openSheet(isNew ? 'Cuenta nueva' : 'Editar cuenta', `
     <label class="fld"><span>Nombre</span><input id="kN" type="text" value="${esc(c.nombre)}" autocomplete="off" placeholder="Ej.: Cajamar (personal)"></label>
     <div class="fld"><span>Grupo</span>${segBtns('kG', Object.entries(GRUPOS), grupo)}</div>
     <div class="fld"><span>Tipo</span>${segBtns('kT', Object.entries(TIPOS), tipo)}</div>
     ${isNew ? field('kS', 'Saldo de hoy €', '') : ''}
+    <div class="fld"><span>Así se verá</span><div id="kPrev"></div></div>
+    <div class="fld"><span>Color</span><div class="colores" id="kC">${Object.entries(COLORES).map(([k, x]) => `<button type="button" data-v="${k}" aria-label="${x[0]}" style="--cc:${x[1]};--ci:${x[2]}"></button>`).join('')}</div><p class="small" id="kCn" style="margin:6px 0 0"></p></div>
+    <div class="fld"><span>Símbolo</span><div class="simbolos" id="kI"></div></div>
     <p class="hint">Efectivo suma en «Total efectivo» y Banco en «Total bancos», como en el Excel. La tarjeta de crédito va en Deudas.</p>
     <div class="actions"><button class="btn primary" id="kSave">Guardar</button></div>
     ${isNew ? '' : '<div class="sep"></div><div class="actions"><button class="btn danger" id="kDel">Borrar cuenta</button></div>'}`);
-  bindSeg(body, 'kG', (v) => { grupo = v; });
-  bindSeg(body, 'kT', (v) => { tipo = v; });
+  const pintar = () => {
+    const x = { nombre: $('#kN', body).value.trim(), tipo, color, icono }, sim = simbolo(x), ot = otras(color);
+    $('#kPrev', body).innerHTML = `<div class="row cta" style="${colorVars(x)}">${ficha(x)}<div class="main"><div class="name">${esc(x.nombre || 'Cuenta nueva')}</div><div class="sub">${GRUPOS[grupo]} · ${TIPOS[tipo]}</div></div></div>`;
+    $('#kC', body).querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === color));
+    $('#kCn', body).textContent = COLORES[color][0] + (ot.length ? ' · también lo usa ' + ot.join(', ') : '');
+    $('#kI', body).innerHTML = [['letras', letras(x.nombre)], ...SIMBOLOS.map((e) => [e, e])].map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${t === sim}"${v === 'letras' ? ' aria-label="Letras del nombre"' : ''}>${esc(t)}</button>`).join('');
+  };
+  $('#kC', body).onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { color = b.dataset.v; pintar(); } };
+  $('#kI', body).onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { icono = b.dataset.v; pintar(); } };
+  $('#kN', body).oninput = pintar;
+  bindSeg(body, 'kG', (v) => { grupo = v; pintar(); });
+  bindSeg(body, 'kT', (v) => { tipo = v; pintar(); });
+  pintar();
   $('#kSave', body).onclick = () => {
     const nombre = $('#kN', body).value.trim(); if (!nombre) return toast('Pon un nombre', true);
     let saldo = 0; if (isNew) { saldo = parseNum($('#kS', body).value || '0'); if (!isFinite(saldo)) return toast('Saldo no válido', true); }
-    if (commit((s) => { if (isNew) s.cuentas.push({ id: uid(), nombre, grupo, tipo, saldo: r2(saldo), fecha: todayISO() }); else Object.assign(s.cuentas.find((z) => z.id === id), { nombre, grupo, tipo }); })) { closeSheet(); toast('Cuenta guardada'); }
+    if (commit((s) => { if (isNew) s.cuentas.push({ id: uid(), nombre, grupo, tipo, saldo: r2(saldo), fecha: todayISO(), color, ...(icono ? { icono } : {}) }); else Object.assign(s.cuentas.find((z) => z.id === id), { nombre, grupo, tipo, color, ...(icono ? { icono } : {}) }); })) { closeSheet(); toast('Cuenta guardada'); }
   };
   const del = $('#kDel', body);
   if (del) armDelete(del, () => { if (commit((s) => { s.cuentas = s.cuentas.filter((z) => z.id !== id); })) { closeSheet(); toast('Cuenta borrada'); } }, 'Borrar cuenta');
@@ -1146,7 +1199,7 @@ function drawSync(box) {
         const s = JSON.parse(est.estado);
         if (!validState(s)) throw new Error('La copia de la hoja no es válida');
         if (!confirm(`Se reemplazarán los datos de este móvil por los de la hoja (${stateInfo(s)}, copia ${ago(est.fecha)}). ¿Continuar?`)) return;
-        state = conNotas(s); await persist(); closeSheet(); renderAll(); toast('Restaurado desde la hoja');
+        state = alDia(s); await persist(); closeSheet(); renderAll(); toast('Restaurado desde la hoja');
       } catch (e) { toast(e.message || 'No se pudo restaurar', true); }
     };
     $('#syOff', box).onclick = () => { sync.enabled = false; sync.dirty = false; sync.lastError = ''; saveSync(); renderSyncStatus(); drawSync(box); toast('Copia automática desactivada'); };
@@ -1182,7 +1235,7 @@ async function activateSync(url, clave, box) {
           <button class="btn" id="syOver">Sobrescribir la hoja con los datos de este móvil</button>
           <button class="btn" id="syCan">Cancelar</button>
         </div>`;
-      $('#syUse', box).onclick = async () => { state = conNotas(info); await persist(); renderAll(); finish(); };
+      $('#syUse', box).onclick = async () => { state = alDia(info); await persist(); renderAll(); finish(); };
       $('#syOver', box).onclick = finish;
       $('#syCan', box).onclick = () => { sync = prev; drawSync(box); };
       return;
@@ -1222,7 +1275,7 @@ async function restoreFromFile(input) {
     const s = j && j.state;
     if (!j || j.app !== 'finanzas' || !validState(s)) throw new Error('El fichero no es una copia de Finanzas');
     if (!isEmpty() && !confirm(`Se reemplazarán todos los datos actuales por los del fichero (${stateInfo(s)}). ¿Continuar?`)) { input.value = ''; return; }
-    state = conNotas(s); await persist(); closeSheet(); await leerFuentes(); autoCierre(); renderAll(); toast('Datos cargados: ' + stateInfo(s));
+    state = alDia(s); await persist(); closeSheet(); await leerFuentes(); autoCierre(); renderAll(); toast('Datos cargados: ' + stateInfo(s));
   } catch (err) { toast(err.message || 'No se pudo leer el fichero', true); }
   input.value = '';
 }
@@ -1329,7 +1382,7 @@ async function init() {
   try {
     let s = await dbGet('state');
     if (!s) { s = emptyState(); await dbSet('state', s); }
-    state = conNotas(s);
+    state = alDia(s);
   } catch (e) {
     state = emptyState();
     toast('Este navegador no permite guardar datos: lo que anotes se perderá al cerrar', true);
