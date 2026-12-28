@@ -5,7 +5,7 @@ App para el móvil Android que sustituye a `Control_financiero.xlsx`: situación
 - **Dashboard:** capital neto, activos, deuda, liquidez y cobros pendientes; índices con semáforo (ratio liquidez/deuda, endeudamiento, independencia financiera, % stock, balance de situación); gráficas mes a mes y el histórico de cierres con su comentario y objetivo.
 - **Cuentas:** bancos y cajas de efectivo (grupo Personal / Empresa / Ventas) con el saldo que pones tú; el stock de ventas y de tus fincas, que sale solo de sus apps; y los bienes (casa, finca, vehículos y cada máquina por separado, con el subtotal de maquinaria). Desde la 1.5.0 cada cuenta lleva su color y su símbolo (letras del nombre o un dibujo), que se cambian en «Editar cuenta, color y símbolo».
 - **Deudas y cobros:** préstamos con el capital pendiente, el tipo de interés (TIN), la cuota mensual y la fecha de la última cuota (los usa la previsión mensual del día 2), deudas y cobros con pagos parciales, y los cobros pendientes que salen solos de tus apps.
-- **Presupuesto:** nómina objetivo, categorías (fijo, variable, colchón, ahorro), gastos sueltos y vistas de mes y acumulado. Va por libre: no cambia los saldos.
+- **Presupuesto:** nómina objetivo, categorías (fijo, variable, colchón, ahorro), gastos sueltos y vistas de mes y acumulado. Va por libre: no cambia los saldos. Desde la 1.6.0 se pueden dictar gastos a una IA (Muse) y preguntarle cómo va; los dictados llevan 🎙.
 - **Notas** (1.4.0): apuntes para tener en cuenta, con título y texto (basta con uno). 📌 los fija arriba y los saca también en el Dashboard, en una franja que se pliega. No cuentan en ninguna cifra. Viajan con la copia en fichero y con la copia oculta de la hoja, sin pestaña propia: no hay que tocar el script.
 
 ## Reglas de cálculo (las del Excel)
@@ -40,7 +40,21 @@ Settings → Pages → rama `main`, carpeta `/ (root)`. Después abrir la direcc
 3. Implementar → Nueva implementación → tipo «Aplicación web» → Ejecutar como: **Yo** → Quién tiene acceso: **Cualquier usuario** → Implementar. Autoriza los permisos y copia la dirección (termina en `/exec`).
 4. En la app: Ajustes → Copia automática en Google Sheets → pega la dirección y la clave → «Probar y activar».
 
-La hoja es un espejo de un solo sentido: la app reescribe las pestañas Resumen, Histórico, Cuentas, Bienes, Préstamos, Deudas, Cobros y Gastos en cada envío. La clave nunca se sube a GitHub: se guarda solo en el móvil y en el script de tu hoja.
+La hoja es un espejo de un solo sentido (salvo los gastos dictados, ver abajo): la app reescribe las pestañas Resumen, Histórico, Cuentas, Bienes, Préstamos, Deudas, Cobros y Gastos en cada envío. La clave nunca se sube a GitHub: se guarda solo en el móvil y en el script de tu hoja.
+
+## Puerta para una IA (Muse, Claude…): solo el presupuesto
+- En `Codigo.gs`, `CLAVE_IA` es una clave solo para la IA: 16 letras y números o más, distinta de `CLAVE`. Sin ponerla, la puerta está cerrada.
+- Petición: POST a `…/exec?clave=CLAVE_IA` con un JSON `{"accion": …}`:
+  - `probar`: comprueba la conexión y da las categorías.
+  - `presupuesto`: gastado, presupuesto y lo que queda, en total y por categoría. Opcional: `mes` (AAAA-MM), `categoria`, `acumulado` (true).
+  - `gastos`: lista de gastos. Opcional: `mes`, o `desde` y `hasta` (AAAA-MM-DD), y `categoria`.
+  - `apuntar`: `importe` y `categoria`; opcional `concepto`, `fecha` (si falta, hoy) y `otro` (true, si de verdad hay dos gastos iguales el mismo día).
+  - `corregir`: `id` y lo que cambie (`importe`, `categoria`, `fecha`, `concepto`). Solo gastos apuntados por la IA.
+- El límite está en el script: a esas acciones solo les llegan las categorías y los gastos. No puede ver cuentas, bienes, préstamos, deudas, cobros, cierres, notas ni la nómina objetivo; tampoco borrar, ni bajar o cambiar la copia.
+- Lo dictado queda en la pestaña oculta `_voz` y las consultas ya lo cuentan. La app lo recoge al abrirse con conexión; entonces pasa a la pestaña Gastos y a la copia.
+- Para cortarle el paso: cambia `CLAVE_IA` y publica una nueva versión.
+
+Cuando cambie `Codigo.gs`: pega el nuevo conservando tus líneas `CLAVE` y `CLAVE_IA`, y después Implementar → Gestionar implementaciones → ✏ → **Nueva versión** → Implementar. La dirección no cambia.
 
 ## Actualizaciones
 Al cambiar cualquier fichero, sube `VERSION` en `sw.js` y `APP_VERSION` en `app.js` para que los móviles recojan la nueva versión. Cada versión se guarda entera en su propia caché: hasta que no ha bajado completa, sigue abriéndose la anterior.
