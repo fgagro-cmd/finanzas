@@ -1,6 +1,6 @@
 // Service worker: la app funciona sin conexión (caché primero).
 // Al cambiar cualquier fichero de la app, sube VERSION para que los móviles recojan la nueva versión.
-const VERSION = 'v1.6.0';
+const VERSION = 'v1.6.1';
 const CACHE = 'finanzas-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
