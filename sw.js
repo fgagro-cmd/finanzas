@@ -1,6 +1,6 @@
 // Service worker: la app funciona sin conexión (cache primero, se actualiza en segundo plano).
 // Al cambiar cualquier fichero de la app, sube VERSION para que los móviles recojan la nueva versión.
-const VERSION = 'v1.3.2';
+const VERSION = 'v1.4.0';
 const CACHE = 'finanzas-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
@@ -8,7 +8,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

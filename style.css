@@ -60,7 +60,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
   max-width: 680px; margin: 0 auto;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, auto);
   background: var(--card); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -332,3 +332,25 @@ textarea { width: 100%; min-height: 76px; padding: 10px 12px; border-radius: 12p
 .aviso-copia-txt span { font-size: 13px; color: var(--muted); }
 .aviso-copia-btns { display: flex; gap: 8px; flex: 0 0 auto; }
 .aviso-copia-btns .btn { height: 40px; font-size: 14px; border-radius: 12px; padding: 0 14px; }
+
+/* ---------- v1.4: Notas ---------- */
+.tab { white-space: nowrap; padding: 0 2px; min-width: 0; }
+@media (max-width: 420px) { .tab { font-size: 11.3px; letter-spacing: -.01em; } }
+.nota { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: start; background: var(--card); border-radius: 14px; box-shadow: var(--shadow); border-left: 5px solid var(--line); padding: 4px 4px 11px 12px; }
+.nota.fijada { background: var(--warn-soft); border-left-color: var(--warn); }
+.ntxt { background: none; border: 0; padding: 8px 0 4px; text-align: left; min-height: 44px; min-width: 0; }
+.ntitulo { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.ntitulo + .ntexto { margin-top: 2px; }
+.ntexto { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.npin { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; font-size: 17px; filter: grayscale(1); opacity: .4; }
+.npin[aria-pressed="true"] { filter: none; opacity: 1; }
+.nota .sub { grid-column: 1 / -1; color: var(--muted); font-size: 13.5px; }
+#nTx { min-height: 132px; }
+.nfij { background: var(--warn-soft); border-radius: 14px; padding: 2px 12px 8px; margin-bottom: 12px; }
+.nfij-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nfij-fold, .nfij-mas { background: none; border: 0; padding: 0; min-height: 44px; font-weight: 600; font-size: 14.5px; }
+.nfij-mas { color: var(--brand); white-space: nowrap; }
+.nfij ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.nfij li { border-left: 4px solid var(--warn); border-radius: 3px; }
+.nfij li button { width: 100%; min-height: 40px; background: none; border: 0; padding: 4px 4px 4px 10px; text-align: left; font-size: 15px; }
+.nfij li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }

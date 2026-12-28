@@ -4,7 +4,7 @@
    Todo se guarda en el propio móvil (IndexedDB) y funciona sin conexión.
    El código no contiene datos personales: se cargan desde un fichero (Ajustes → Cargar copia). */
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 
 /* ---------- Utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -89,7 +89,7 @@ function emptyState() {
   return {
     v: 1, creado: todayISO(),
     cuentas: [], bienes: [], prestamos: [], deudas: [], cobros: [],
-    auto: {}, cierres: [],
+    auto: {}, cierres: [], notas: [],
     presu: { cfg: { nomina: 0, start: monthOf(todayISO()), cats: [] }, months: {} },
     settings: { comisiones: true, lastBackup: null },
   };
@@ -97,7 +97,9 @@ function emptyState() {
 function validState(s) {
   return s && ['cuentas', 'bienes', 'prestamos', 'deudas', 'cobros', 'cierres'].every((k) => Array.isArray(s[k])) && s.presu && s.presu.cfg && s.settings;
 }
-const stateInfo = (s) => `${s.cuentas.length} cuentas, ${s.cierres.length} cierres de mes, ${s.deudas.length + s.cobros.length} deudas y cobros`;
+/* Los datos de antes de la 1.4.0 no tienen notas: se añade la lista vacía y no se toca nada más. */
+const conNotas = (s) => (Array.isArray(s.notas) ? s : { ...s, notas: [] });
+const stateInfo = (s) => `${s.cuentas.length} cuentas, ${s.cierres.length} cierres de mes, ${s.deudas.length + s.cobros.length} deudas y cobros${(s.notas || []).length ? `, ${s.notas.length} ${s.notas.length === 1 ? 'nota' : 'notas'}` : ''}`;
 const isEmpty = () => !state.cuentas.length && !state.bienes.length && !state.cierres.length;
 
 function commit(mutator) {
@@ -473,6 +475,7 @@ function renderInicio() {
   const sLiq = [{ name: 'Liquidez', vals: pts.map((p) => p.d.liquidez) }];
   $('#view').innerHTML = `
     ${revisar.map((c) => `<button class="banner" data-mes="${c.mes}"><span>Cierre de ${monthLabel(c.mes).toLowerCase()} hecho automáticamente: revísalo y añade el comentario</span><span>›</span></button>`).join('')}
+    ${htmlNotasInicio()}
     <div class="sec"><h3>Índices ahora</h3><span class="small" style="font-weight:500">${du ? 'vs. cierre de ' + monthShort(u.mes) : ''}</span></div>
     <div class="idx" id="idx">
       ${card('ratio', a.ratio, du && du.ratio)}
@@ -493,6 +496,7 @@ function renderInicio() {
       return `<li><button class="row" data-mes="${c.mes}"><div class="main"><div class="name">${monthLabel(c.mes)} ${c.revisar ? '<span class="tag old">revisar</span>' : ''}</div><div class="sub">${esc((c.comentario || '').slice(0, 70)) || (c.origen === 'excel' ? 'Del Excel' : 'Sin comentario')}${(c.comentario || '').length > 70 ? '…' : ''}</div></div><div class="side"><div class="big">${eur0(d.neto)}</div><div class="sub ${v != null && v < 0 ? 'neg' : ''}">${v == null ? '' : sgn(v)}</div></div></button></li>`;
     }).join('')}</ul>`;
   $('#view').querySelectorAll('.banner').forEach((b) => { b.onclick = () => openCierre(b.dataset.mes); });
+  bindNotasInicio();
   $('#hist').onclick = (e) => { const b = e.target.closest('[data-mes]'); if (b) openCierre(b.dataset.mes); };
   $('#idx').onclick = (e) => { const b = e.target.closest('[data-idx]'); if (b) openIndice(b.dataset.idx); };
   const cn = $('#closeNow'); if (cn) cn.onclick = () => openCerrarAhora();
@@ -959,6 +963,83 @@ function openGasto(id) {
   setTimeout(() => { if (isNew) $('#gA', body).focus(); }, 60);
 }
 
+/* ---------- Pestaña: Notas (desde la 1.4.0) ----------
+   Apuntes para tener en cuenta: título y texto (basta con uno) y 📌 para fijarlos arriba. Las fijadas salen también
+   en el Dashboard. No cuentan en ninguna cifra. Viajan con los datos (copia en fichero y _copia de la hoja). */
+const NOTA_TITULO_MAX = 120, NOTA_TEXTO_MAX = 2000, NOTAS_PLEGADAS = 'finanzas-notasPlegadas';
+/* Las fijadas primero; dentro, la más nueva arriba (editar una nota no la mueve de sitio). */
+const ordenarNotas = (xs) => [...xs].sort((a, b) => (!!b.fijada - !!a.fijada) || b.ts - a.ts);
+function diaNota(ts) {
+  const d = new Date(ts), iso = (x) => new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10), ayer = new Date();
+  ayer.setDate(ayer.getDate() - 1);
+  return iso(d) === todayISO() ? 'hoy' : iso(d) === iso(ayer) ? 'ayer' : d.getDate() + ' ' + MC[d.getMonth()] + (iso(d).slice(0, 4) === todayISO().slice(0, 4) ? '' : ' ' + d.getFullYear());
+}
+function headNotas() {
+  const n = state.notas.length, f = state.notas.filter((x) => x.fijada).length;
+  return `<div class="kpis"><div class="k hero"><span>Para tener en cuenta</span><strong>${n}</strong></div>${f ? `<div class="k line" style="border-top:0;padding-top:0;margin-top:-4px"><span>${f} ${f === 1 ? 'fijada, sale' : 'fijadas, salen'} en el Dashboard</span></div>` : ''}</div>`;
+}
+function renderNotas() {
+  const xs = ordenarNotas(state.notas);
+  $('#view').innerHTML = xs.length ? `<ul class="list" id="notas">${xs.map((n) => `<li class="nota${n.fijada ? ' fijada' : ''}" data-id="${esc(n.id)}">
+      <button type="button" class="ntxt" data-n="abrir">${n.titulo ? `<strong class="ntitulo">${esc(n.titulo)}</strong>` : ''}${n.texto ? `<span class="ntexto">${esc(n.texto)}</span>` : ''}</button>
+      <button type="button" class="npin" data-n="fijar" aria-pressed="${!!n.fijada}" aria-label="${n.fijada ? 'Quitar de arriba' : 'Fijar arriba y en el Dashboard'}">📌</button>
+      <div class="sub">${esc(diaNota(n.ts))}</div>
+    </li>`).join('')}</ul>`
+    : '<div class="empty">Aún no tienes notas.<br>Apunta aquí lo que hay que tener en cuenta de tu dinero y no es una cifra.<br>Pulsa «Nueva nota» para la primera.</div>';
+  const ul = $('#notas');
+  if (ul) ul.onclick = (e) => {
+    const b = e.target.closest('[data-n]'); if (!b) return;
+    const n = state.notas.find((x) => x.id === b.closest('[data-id]').dataset.id); if (!n) return;
+    if (b.dataset.n === 'abrir') return openNota(n.id);
+    if (commit((c) => { c.notas.find((x) => x.id === n.id).fijada = !n.fijada; })) toast(n.fijada ? 'Ya no está fijada' : 'Fijada: sale también en el Dashboard');
+  };
+}
+/* Franja del Dashboard con las notas fijadas. Sin fijadas no sale nada. Cada aparato recuerda si está plegada. */
+function notasPlegadas() { try { return localStorage.getItem(NOTAS_PLEGADAS) === '1'; } catch (_) { return !!ui.notasPleg; } }
+function htmlNotasInicio() {
+  const xs = ordenarNotas(state.notas.filter((n) => n.fijada));
+  if (!xs.length) return '';
+  const pleg = notasPlegadas();
+  return `<section class="nfij" id="nfij" aria-label="Notas fijadas"><div class="nfij-top"><button type="button" class="nfij-fold" data-f="plegar" aria-expanded="${!pleg}">📌 Notas · ${xs.length} ${pleg ? '▸' : '▾'}</button><button type="button" class="nfij-mas" data-f="nueva">+ Añadir</button></div>
+    ${pleg ? '' : `<ul>${xs.map((n) => `<li><button type="button" data-f="abrir" data-id="${esc(n.id)}"><span>${n.titulo ? `<strong>${esc(n.titulo)}</strong>${n.texto ? '\n' : ''}` : ''}${esc(n.texto)}</span></button></li>`).join('')}</ul>`}</section>`;
+}
+function bindNotasInicio() {
+  const el = $('#nfij'); if (!el) return;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    if (b.dataset.f === 'abrir') return openNota(b.dataset.id);
+    if (b.dataset.f === 'nueva') return openNota(null, true);
+    const v = !notasPlegadas(); ui.notasPleg = v;
+    try { localStorage.setItem(NOTAS_PLEGADAS, v ? '1' : '0'); } catch (_) { /* nada */ }
+    renderAll();
+  };
+}
+function openNota(id, fijar = false) {
+  const isNew = !id;
+  const n = isNew ? { titulo: '', texto: '', fijada: fijar } : state.notas.find((x) => x.id === id);
+  if (!n) return;
+  let fijada = !!n.fijada;
+  const body = openSheet(isNew ? 'Nueva nota' : 'Nota', `
+    <label class="fld"><span>Título (opcional)</span><input id="nTi" type="text" maxlength="${NOTA_TITULO_MAX}" value="${esc(n.titulo)}" autocomplete="off" enterkeyhint="next"></label>
+    <label class="fld"><span>Apunte</span><textarea id="nTx" rows="5" maxlength="${NOTA_TEXTO_MAX}" placeholder="Lo que hay que tener en cuenta…">${esc(n.texto)}</textarea></label>
+    <div class="fld"><button type="button" class="chip" id="nPin" aria-pressed="${fijada}">📌 Fijar: arriba y en el Dashboard</button></div>
+    <div class="actions${isNew ? '' : ' two'}">${isNew ? '' : '<button class="btn danger" id="nDel">Borrar</button>'}<button class="btn primary" id="nSave">Guardar</button></div>`);
+  const ti = $('#nTi', body), tx = $('#nTx', body);
+  ti.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); tx.focus(); } }; // Intro pasa al apunte
+  $('#nPin', body).onclick = (e) => { fijada = !fijada; e.currentTarget.setAttribute('aria-pressed', String(fijada)); };
+  $('#nSave', body).onclick = () => {
+    const datos = { titulo: ti.value.replace(/\s+/g, ' ').trim(), texto: tx.value.trim(), fijada };
+    if (!datos.titulo && !datos.texto) { toast('Escribe el título o el apunte', true); tx.focus(); return; }
+    const ok = commit((s) => {
+      if (isNew) s.notas.push({ id: uid(), ts: Date.now(), ...datos });
+      else { const x = s.notas.find((z) => z.id === id); if (!x) throw new Error('La nota ya no existe'); Object.assign(x, datos); }
+    });
+    if (ok) { closeSheet(); toast(isNew ? 'Nota guardada' : 'Nota actualizada'); }
+  };
+  if (!isNew) armDelete($('#nDel', body), () => { if (commit((s) => { s.notas = s.notas.filter((z) => z.id !== id); })) { closeSheet(); toast('Nota borrada'); } });
+  if (isNew) setTimeout(() => tx.focus(), 60);
+}
+
 /* ---------- Copia automática en Google Sheets ----------
    La app envía el estado completo al receptor (Apps Script). La hoja es un espejo de un solo sentido. */
 let sync = { url: '', clave: '', enabled: false, dirty: false, lastOk: null, lastError: '' };
@@ -1065,7 +1146,7 @@ function drawSync(box) {
         const s = JSON.parse(est.estado);
         if (!validState(s)) throw new Error('La copia de la hoja no es válida');
         if (!confirm(`Se reemplazarán los datos de este móvil por los de la hoja (${stateInfo(s)}, copia ${ago(est.fecha)}). ¿Continuar?`)) return;
-        state = s; await persist(); closeSheet(); renderAll(); toast('Restaurado desde la hoja');
+        state = conNotas(s); await persist(); closeSheet(); renderAll(); toast('Restaurado desde la hoja');
       } catch (e) { toast(e.message || 'No se pudo restaurar', true); }
     };
     $('#syOff', box).onclick = () => { sync.enabled = false; sync.dirty = false; sync.lastError = ''; saveSync(); renderSyncStatus(); drawSync(box); toast('Copia automática desactivada'); };
@@ -1101,7 +1182,7 @@ async function activateSync(url, clave, box) {
           <button class="btn" id="syOver">Sobrescribir la hoja con los datos de este móvil</button>
           <button class="btn" id="syCan">Cancelar</button>
         </div>`;
-      $('#syUse', box).onclick = async () => { state = info; await persist(); renderAll(); finish(); };
+      $('#syUse', box).onclick = async () => { state = conNotas(info); await persist(); renderAll(); finish(); };
       $('#syOver', box).onclick = finish;
       $('#syCan', box).onclick = () => { sync = prev; drawSync(box); };
       return;
@@ -1141,7 +1222,7 @@ async function restoreFromFile(input) {
     const s = j && j.state;
     if (!j || j.app !== 'finanzas' || !validState(s)) throw new Error('El fichero no es una copia de Finanzas');
     if (!isEmpty() && !confirm(`Se reemplazarán todos los datos actuales por los del fichero (${stateInfo(s)}). ¿Continuar?`)) { input.value = ''; return; }
-    state = s; await persist(); closeSheet(); await leerFuentes(); autoCierre(); renderAll(); toast('Datos cargados: ' + stateInfo(s));
+    state = conNotas(s); await persist(); closeSheet(); await leerFuentes(); autoCierre(); renderAll(); toast('Datos cargados: ' + stateInfo(s));
   } catch (err) { toast(err.message || 'No se pudo leer el fichero', true); }
   input.value = '';
 }
@@ -1178,6 +1259,7 @@ const TABS = {
   cuentas: { title: 'Cuentas', fab: 'Añadir', head: headCuentas, render: renderCuentas },
   deudas: { title: 'Deudas y cobros', fab: () => (ui.dseg === 'deudas' ? 'Nueva deuda' : 'Nuevo cobro'), head: headDeudas, render: renderDeudas },
   presu: { title: 'Presupuesto', fab: () => (ui.pseg === 'ajustes' ? null : 'Nuevo gasto'), head: headPresu, render: renderPresu },
+  notas: { title: 'Notas', fab: 'Nueva nota', head: headNotas, render: renderNotas },
 };
 /* ---------- Aviso de copia de seguridad (desde 1.3.1) ----------
    Si la última copia en fichero tiene 15 días o más (o no hay ninguna), sale un aviso arriba con «Guardar copia».
@@ -1231,6 +1313,7 @@ async function init() {
     if (ui.tab === 'cuentas') openAnadirCuentas();
     else if (ui.tab === 'deudas') openItem(ui.dseg, null);
     else if (ui.tab === 'presu') openGasto(null);
+    else if (ui.tab === 'notas') openNota(null);
   };
   await loadSync();
   $('#syncStatus').onclick = openSettings;
@@ -1246,7 +1329,7 @@ async function init() {
   try {
     let s = await dbGet('state');
     if (!s) { s = emptyState(); await dbSet('state', s); }
-    state = s;
+    state = conNotas(s);
   } catch (e) {
     state = emptyState();
     toast('Este navegador no permite guardar datos: lo que anotes se perderá al cerrar', true);
