@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Previsión financiera mensual · FG Agro (versión 1.2, 27/10/2026)
+ * Previsión financiera mensual · FG Agro (versión 1.3, 02/01/2027)
  *
  * Cruza Finanzas con las cuentas de las fincas y el resto del negocio y saca la previsión de
  * caja a 12 meses, el colchón de 3 meses y los datos para las recomendaciones.
@@ -28,7 +28,10 @@
  *        una salida aparte: la entrada «fincas» es la cosecha neta de recolección (el 131 se calcula sobre la bruta).
  *  - Resto del negocio (como la Vista única): asesoría = cuotas activas de cada mes; productos = margen
  *    (venta − coste) del mismo mes del año pasado; comisiones = las del mismo mes del año pasado × lo que
- *    se suele cobrar; AgroServicios (sin amortización) = media mensual de este año.
+ *    se suele cobrar; AgroServicios (sin amortización) = media mensual de los
+ *    12 meses anteriores (desde la 1.3; con la del año en curso, en enero salía 0).
+ *  - La asesoría se cobra por adelantado: Finanzas ya da por vencida la cuota del mes de su foto. Si la foto es del mes de
+ *    partida, esa cuota está en los cobros pendientes o ya cobrada en la liquidez, y no se vuelve a sumar (1.3).
  *  - Pendientes: cobros automáticos de asesoría y clientes de Ventas y todas las deudas, en 3 meses;
  *    comisiones pendientes y cobros a mano NO entran (son «liquidez que puedes activar»).
  *  - Préstamos: cuota de Finanzas. Mensual = cada mes; anual = la cuota entera en el mes del «Próximo cobro», cada año
@@ -262,11 +265,12 @@ const comMes = {};
 let comTot = 0, comCob = 0;
 comisiones.forEach((c) => { const f = fecha(c.Fecha); const v = num(c['Comisión (€)']); if (!f) return; comMes[ym(f)] = (comMes[ym(f)] || 0) + v; comTot += v; if (/^s/i.test(String(c.Cobrada))) comCob += v; });
 const comRatio = comTot ? comCob / comTot : 0;
-// AgroServicios: beneficio sin amortización, media mensual de este año
+// AgroServicios: beneficio sin amortización, media mensual de los 12 meses anteriores al de partida
 const anio = mes0.slice(0, 4);
-const agroAnio = sum(trabajos.filter((t) => fecha(t.Fecha).startsWith(anio)), (t) => num(t['Importe (€)']) - num(t['Otros gastos (€)']));
-const mesesTranscurridos = Math.max(1, Number(mes0.slice(5)) - 1);
-const agroMes = agroAnio / mesesTranscurridos;
+const agro12 = sum(trabajos.filter((t) => { const m = ym(fecha(t.Fecha)); return m && m >= addM(mes0, -12) && m < mes0; }), (t) => num(t['Importe (€)']) - num(t['Otros gastos (€)']));
+const agroMes = agro12 / 12;
+// La foto de Finanzas ya recoge la cuota de asesoría de su mes (pendiente o cobrada): no se suma otra vez
+const cuotaYaEnFoto = (m) => !!fechaFoto && m <= ym(fechaFoto);
 
 /* ---------- préstamos ---------- */
 // Caída media normal del capital (sin amortizaciones extraordinarias), por si falta la cuota
@@ -327,7 +331,7 @@ let saldo = liquidez;
 const filas = meses.map((m, i) => {
   const e = {
     fincas: (flujoCosecha[m] || 0) - (flujoRec[m] || 0), // cosecha neta: la recolección viene descontada en la liquidación
-    asesoria: cuotasMes(m),
+    asesoria: cuotaYaEnFoto(m) ? 0 : cuotasMes(m),
     productos: margenMes[addM(m, -12)] || 0,
     comisiones: (comMes[addM(m, -12)] || 0) * comRatio,
     agroservicios: agroMes,
@@ -366,7 +370,7 @@ const ultimoCierre = historico.length ? historico[historico.length - 1] : null;
 const stockTotal = num(R['Total stock']);
 
 const salida = {
-  version: '1.0',
+  version: '1.3',
   generado: new Date().toISOString(),
   fechaEjecucion: hoy,
   horizonte: { desde: meses[0], hasta: meses[meses.length - 1] },
@@ -386,7 +390,7 @@ const salida = {
   },
   meses: filas,
   fincas: { campaniasPerfil: campCerradas, perfilCobroPorDesfase: perfil.map((x) => Math.round(x * 1000) / 10), campanias: fincasCamp },
-  negocio: { cuotasAsesoriaMes: r0(cuotasMes(mes0)), comisionesRatioCobro: Math.round(comRatio * 100), agroservicios: { beneficioAnio: r0(agroAnio), mediaMes: r0(agroMes) } },
+  negocio: { cuotasAsesoriaMes: r0(cuotasMes(mes0)), comisionesRatioCobro: Math.round(comRatio * 100), agroservicios: { beneficio12m: r0(agro12), mediaMes: r0(agroMes) } },
   prestamos: { lista: loans, capitalTotal: r0(capTotal), caidaMediaCapitalMes: r0(caidaMedia), amortizacion },
   liquidez: {
     deudasPendientes: deudasAbiertas, totalDeudas: r0(deudaPend),
@@ -408,7 +412,7 @@ const salida = {
     'Fincas: pagos corrientes = los del mismo mes de hace un año; cosecha, arrendamiento y recolección contratada = presupuesto de la campaña menos lo ya anotado, con el calendario de cobro de las dos últimas campañas cerradas.',
     'Recolección: te la descuentan del cobro de la cosecha, así que la entrada de fincas va neta de recolección (no es un pago que adelantes).',
     'Arrendamientos con la regla de «Parámetros» (la misma de Cuentas fincas) sobre el presupuesto; se pagan después de cobrar la cosecha, nunca antes (en la previsión, el mismo mes del cobro).',
-    'Asesoría: cuotas activas cada mes. Productos: margen del mismo mes del año pasado. Comisiones: las del año pasado × la parte que se suele cobrar. AgroServicios: media mensual de este año.',
+    'Asesoría: cuotas activas cada mes; la del mes de la foto de Finanzas ya está en los cobros pendientes o en la liquidez y no se suma otra vez. Productos: margen del mismo mes del año pasado. Comisiones: las del año pasado × la parte que se suele cobrar. AgroServicios: media mensual de los 12 meses anteriores.',
     `Deudas pendientes y cobros automáticos de asesoría y clientes de Ventas: repartidos en ${MESES_PENDIENTES} meses. Comisiones pendientes y cobros a mano: fuera de la previsión.`,
     'Pago fraccionado (131) de las fincas: 2 % de los ingresos agrarios del trimestre, sin restar retenciones (prudente).',
     'Préstamos: cuota de Finanzas; si falta, la bajada media del capital (sin intereses).',
